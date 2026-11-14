@@ -88,37 +88,49 @@ Note that we use $\gamma=0.5$ here.
 ## Preperations
 
 Install required python libraries:
-```
+```bash
 pip install -r requirements.txt
 ```
 
-Generate random states:
-```
-python auxiliary/generate_states.py
-```
-
-Either generate random RBM data or use pre-trained data:
-```
-python auxiliary/generate_RBM.py
-python auxiliary/reformat_Ising.py
+Generating random RBM and States:
+```bash
+python auxiliary/generate_RBM.py    <alpha> <L> <#runs> <seed>
+python auxiliary/generate_states.py <alpha> <L> <#runs> <seed>
 ```
 
-## Running files
+## Running individual files
 
 ### Python
-```
-python eloc.py
+```bash
+python eloc.py <alpha> <>
 ```
 
 ### Sac
-Running sac sequentially:
-```
-sac2c eloc.sac
-./a.out
+Running sac multi-threaded using $k$ threads:
+```bash
+sac2c -tmt_pth eloc.sac 
+./a.out <alpha> <L> <#runs> <gamma> -mt k
 ```
 
-Running sac multi-threaded using $N$ threads:
+## Running benchmarks (using slurm)
+
+### Python, Sac and Cuda
+Add ``<alpha> <L> <#runs>'' on seperate rows in runs.txt.
+
+Then, run:
+```bash
+sbatch benchmark_python.sh    #For python
+sbatch benchmark_sac.sh       #For sac
+sbatch benchmark_cuda.sh      #For cuda
 ```
-sac2c -tmt_pth eloc.sac
-./a.out -mt N
+
+### Julia
+In benchmark_eloc.jl, modify ALPHAS, LS and N_SAMPLES.
+Running the Julia version of Eloc requires access to a private repository.
+
+```bash
+sbatch benchmark_julia.sh
 ```
+
+
+

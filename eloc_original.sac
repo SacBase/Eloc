@@ -1,0 +1,215 @@
+use StdIO: all;
+
+use Array: all except {+};
+import Array: {+};
+
+use Numerical: {log, exp};
+import Numerical: {cosh};
+
+use FileSystem: all;
+use RuntimeError: all;
+use Benchmarking: all;
+use RTimer: all;
+use CommandLine: all;
+use Xoshiro: {xoshiro128p, srand128};
+use File: {File};
+use SysErr: {fail, clear};
+use String: {strcat, tos, string, sscanf, strtof, strtoi, strstr, strdrop, strtake};
+import String: {+};
+
+// Missing Stdlib functions:
+
+inline
+float[d:shp] cosh(float[d:shp] a) {
+    return {iv -> cosh(a[iv]) | iv < shp};
+}
+
+inline 
+int[r, d:n] oConcat (int[q, d:n] a, int[p, d:n] b) | (r == q + p){
+    return {[i] -> a[i]   |        [i] < [q];
+            [i] -> b[i-q] | [q] <= [i] < [q+p]};
+}
+
+// Command line functions:
+int, int, int, float
+get_cl_args() {
+    args = argv();
+    i = strstr(args, " ");
+    args = strdrop(args, i);
+    L, args = strtoi(args, 10);
+    alpha, args = strtoi(args, 10);
+    runs, args = strtoi(args, 10);
+    gamma, args = strtof(args);
+
+    return (L, alpha, runs, gamma);
+}
+
+// File handling functions:
+
+File open_file_w(string filename) {
+    exists, _ = access(filename, 0);
+    can_write, _ = access(filename, 2);
+
+    if (exists && !can_write) {
+        error(-1, "File " + filename + " could not be written to.");
+    }
+
+    _, f = fopen(filename, "w");
+
+    return f;
+}
+
+File open_file_r(string filename) {
+    has_access, _ = access(filename, 1);
+
+    if (!has_access) {
+        error(-1, "File " + filename + " could not be opened.");
+    }
+
+    _, f = fopen(filename, "r");
+
+    return f;
+}
+
+float[d:shp] scan_float(File f, int[d] shp)
+{
+    ret_arr = genarray([prod(shp)], 0.0f);
+
+    _, tmp = fscanfloat(f);
+    ret_arr[0] = tmp;
+
+    for (i = 1; i < prod(shp); i++) {
+        if (feof(f)) {
+            error(-1, "Reached end of file\n");
+        }
+        _, _ = fscanchar(f);
+        _, tmp = fscanfloat(f);
+        ret_arr[i] = tmp;
+    }
+
+    return reshape(shp, ret_arr);
+}
+
+inline
+void write_results(File file, double[runs] results) {
+    for (i = 0; i < runs; i++) {
+        fprintf(file, "%f\n", results[i]);
+    }
+
+    return;
+}
+
+// Random state generation functions:
+
+double[N,nspins] genRandomState (int[2] shp) | all(shp > 0) {
+    iS = srand128();
+    states = genarray(shp, 0.0);
+
+    for (i = 0; i < shp[0]; i++) {
+        for (j = 0; j < shp[1]; j++) {
+            ui, iS = xoshiro128p(iS);
+            states[i,j] = tod((abs(toi(ui)) % 2) * 2 - 1);
+        }
+    }
+
+    return states;
+}
+
+// Bond generation functions:
+inline
+int getIndex(int x, int y, int Lx) {
+    return y * Lx + x;
+}
+
+inline
+int[k, 2] square_lattice_bonds(int Lx, int Ly) | (k == Lx * Ly * 2) {
+
+    bonds_x = {[y,x] -> [getIndex(x, y, Lx), getIndex((x + 1) % Lx, y, Lx)] | [y,x] < [Ly,Lx]};
+    bonds_y = {[y,x] -> [getIndex(x, y, Lx), getIndex(x, (y + 1) % Ly, Lx)] | [y,x] < [Ly,Lx]};
+
+    return reshape([Lx*Ly*2, 2], oConcat(bonds_x, bonds_y));
+}
+
+/*******************************************************************************
+ *
+ * The computational functions:
+ *
+ ******************************************************************************/
+
+inline
+float[M] theta (float[N] s, float[M, N] tp_W, float[M] b)
+{
+    return { [h] -> b[h] + sum (tp_W[h] * s) };
+}
+
+inline
+float logpsi (float[M] theta, float gamma)
+{
+    return gamma * sum (log (2.0f * cosh (theta)));
+}
+
+inline
+float
+elocUpdate (int i, int j, float[N] s, float[M] theta,
+            float logpsi_s, float [N, M] W, float gamma)
+{
+    eloc = s[i] * s[j];
+    if (s[i] != s[j]) {
+        theta_p = { [h] -> theta[h] - 2.0f*W[i,h]*s[i] - 2.0f*W[j,h]*s[j] };
+        logpsi_sp = logpsi (theta_p, gamma);
+        eloc -= 2.0f * exp (logpsi_sp  - logpsi_s);
+    }
+    return eloc;
+}
+
+inline
+float
+eloc_lookup_table(float[N] s, int[M, 2] bonds, float[N, M] W, float[M] b, float gamma)
+{
+    theta = theta (s, transpose(W), b);
+    logpsi_s = logpsi (theta, gamma);
+    return sum ({ [k] -> elocUpdate (bonds[k,0], bonds[k,1], s, theta, logpsi_s, W, gamma) });
+}
+
+/*******************************************************************************
+ *
+ * The main:
+ *
+ ******************************************************************************/
+
+int main() {
+    L, alpha, runs, gamma = get_cl_args();
+
+    N = L * L;
+    M = N * alpha;
+
+    w_filename = "data/weights/weights_" + tos(N) + "_" + tos(alpha) + "_ti_J.csv";
+    w_file = open_file_r(w_filename);
+    w = scan_float(w_file, [N, M]);
+
+    b_filename = "data/weights/weights_" + tos(N) + "_" + tos(alpha) + "_ti_h.csv";
+    b_file = open_file_r(b_filename);
+    b = scan_float(b_file, [M]);
+
+    bonds = square_lattice_bonds(L, L);
+
+    s_filename = "data/states/states_" + tos(runs) + "x" + tos(N) + ".csv";
+    s_file = open_file_r(s_filename);
+    states = scan_float(s_file, [runs, N]);
+
+    timer = createRTimer();
+    resetRTimer(timer);
+    startRTimer(timer);
+
+    tots = sum({[i] -> eloc_lookup_table(states[i], bonds, w, b, gamma) / tof(N * 4)});
+
+    stopRTimer(timer);
+    rt = getRTimerDbl(timer);
+    destroyRTimer(timer);
+
+    printf("total runtime:   %.6f seconds\n", rt);
+    printf("average runtime: %f\n", rt / tod(runs));
+    printf("summed eloc:     %f\n", tots);
+
+    return 0;
+}

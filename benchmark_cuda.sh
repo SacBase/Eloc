@@ -1,0 +1,70 @@
+#!/bin/bash
+
+#SBATCH --account=csmpi
+#SBATCH --partition=csmpi_fpga_long
+#SBATCH --cpus-per-task=1
+#SBATCH --mem=16G
+#SBATCH --gres=gpu:1
+#SBATCH --time=10:00:00
+#SBATCH --output=results/slurm/cuda-%j.out
+#SBATCH --error=results/slurm/cuda-%j.err
+
+PYTHON_EXEC="python3"
+
+# Experiment variables:
+SEED=0
+GAMMA=0.5
+WARMUP_RUNS=3
+RUNS=7
+MODE="batched"
+
+mkdir tmp
+cp runs.txt runs.txt
+touch results/cuda.csv
+echo "alpha,L,nspins,nhidden,nsamples,mode,run_index,warmup_runs,measured_runs,runtime_ms" > results/cuda.csv
+
+NR_EXPERIMENTS=`awk 'END{print FNR}' runs.txt`
+
+# Generate state and RBM:
+i=1
+while [ $i -le $NR_EXPERIMENTS ]; do
+  echo "Generating state and RBM for experiment $i/$NR_EXPERIMENTS"
+  args=`awk "NR==$i" tmp/runs.txt`
+  ALPHA=${args[0]}
+  L=${args[1]}
+  NSAMPLES=${args[2]}
+  $PYTHON_EXEC auxiliary/generate_states.py $ALPHA $L $NSAMPLES $SEED
+  $PYTHON_EXEC auxiliary/generate_RBM.py $ALPHA $L $NSAMPLES $SEED
+  ((i++))
+done
+
+echo "Compiling cuda"
+make -C cuda
+
+# Running experiments:
+i=1
+while [ $i -le $NR_EXPERIMENTS ]; do
+  args=($(awk "NR==$i" runs.txt | tr -d "\n\r"))
+  echo "Running warmup experiment $args ($i/$NR_EXPERIMENTS)"
+  j=1
+  while [ $j -le $WARMUP_RUNS ]; do
+    MS=`$PYTHON_EXEC sampling_cuda.py $args $GAMMA`
+    echo "($j/$WARMUP_RUNS): $MS"
+    ((j++))
+  done
+
+  echo "Running experiment $args ($i/$NR_EXPERIMENTS)"
+  j=1
+  while [ $j -le $RUNS ]; do
+    ALPHA=${args[0]}
+    L=${args[1]}
+    NSAMPLES=${args[2]}
+    NSPINS=$((L*L))
+    NHIDDEN=$((ALPHA*NSPINS))
+    RET=($($PYTHON_EXEC sampling_cuda.py $ALPHA $L $NSAMPLES $GAMMA))
+    echo "($j/$RUNS): $RET"
+    echo "$ALPHA,$L,$NSPINS,$NHIDDEN,$NSAMPLES,$MODE,$j,$WARMUP_RUNS,$RUNS,$RET" >> results/cuda.csv
+    ((j++))
+  done
+  ((i++))
+done

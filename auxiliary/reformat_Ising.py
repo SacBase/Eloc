@@ -8,12 +8,12 @@
 """
 
 import numpy as np
+import sys
 
 if __name__ == "__main__":
-	Lx = 16
-	Ly = 16
-	N = Lx * Ly
-	alpha = 2
+	args = sys.argv
+	alpha, L = int(args[1]), int(args[2])
+	N = L * L
 	M = N * alpha
 
 	W_full = np.genfromtxt(f"data/weights/Ising_{N}_{alpha}_ti_J.csv", delimiter=",", dtype=np.float64)

@@ -1,5 +1,6 @@
 """Generation of random RBM for local energy calculations."""
 
+import sys
 import numpy as np
 
 def random_weights(N, alpha, seed=0, scale=0.001):
@@ -15,13 +16,10 @@ def random_bias(N, alpha, seed=0, scale=0.001):
     return b
 
 if __name__ == "__main__":
-    Lx = 16
-    Ly = 16
-    alpha = 2
-    runs = 1000
-    seed = 0
+    args = sys.argv
+    alpha, L, runs, seed = int(args[1]), int(args[2]), int(args[3]), int(args[4])
 
-    N = Lx * Ly
+    N = L * L 
 
     W = random_weights(N, alpha, seed=seed)
     b = random_bias(N, alpha, seed=seed)
